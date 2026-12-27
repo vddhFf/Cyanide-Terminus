@@ -227,6 +227,11 @@ static const KRWSocketTarget kSocketTargets[] = {
     {"iphone12,8-24B156", 0xfffffff00acff058ULL,
      0xfffffff007c631b8ULL, 0xfffffff007c631c0ULL,
      0xfffffff00acc0038ULL},
+    // iPhone 13 Pro (iPhone14,2) 27.2.1 24B156: pid hash, SPTM PPL aperture
+    // count/table, and socket debug flag resolved from the exact kernelcache.
+    {"iphone14,2-24B156", 0xfffffff00adf42d8ULL,
+     0xfffffff007c6f678ULL, 0xfffffff007c6f680ULL,
+     0xfffffff00adb4478ULL},
 };
 
 static const KRWSocketTarget *SocketTargetForProfile(
