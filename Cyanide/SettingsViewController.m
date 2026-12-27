@@ -3494,7 +3494,7 @@ static BOOL settings_ensure_springboard_remote_call_locked(void)
         // park on our exception port if the init wedges (125410 watchdog);
         // the min-over-threads first trap still lands in ~1 s.
         remote_call_set_next_init_target_threads("SpringBoard", 3);
-        if (init_remote_call_with_first_exception_timeout("SpringBoard",
+        if (init_remote_call_original_thread_only_with_first_exception_timeout("SpringBoard",
                                                           false,
                                                           timeoutMS) == 0) {
             g_springboard_rc_ready = 1;
