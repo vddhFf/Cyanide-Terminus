@@ -25,6 +25,7 @@ static bool valid_level(const char *level) {
 // link requesting 120Hz keeps the display out of the 60Hz arbitration bucket.
 static bool promotion120_keepalive(void)
 {
+    remote_call_set_next_init_target_threads("SpringBoard", 1);
     if (init_remote_call_original_thread_only_with_first_exception_timeout(
             "SpringBoard", false, 10000) != 0) {
         printf("[PROMO120] SpringBoard attach failed\n");
@@ -88,6 +89,7 @@ bool powercuff_apply(const char *level)
     // orphan-thread cleanup kills thermalmonitord on teardown. Use the
     // original-thread-only init (same fix as the CarPlay and Preferences
     // tweaks) so no synthetic thread is created at all.
+    remote_call_set_next_init_target_threads("thermalmonitord", 1);
     if (init_remote_call_original_thread_only_with_first_exception_timeout(
             "thermalmonitord", false, 10000) != 0) {
         printf("[POWERCUFF] init_remote_call(thermalmonitord) failed\n");
