@@ -20,6 +20,59 @@ static bool valid_level(const char *level) {
             !strcmp(level, "heavy"));
 }
 
+// Keep a 120Hz CADisplayLink alive in SpringBoard while Powercuff is active.
+// This mirrors ProMotion120's "persistent SpringBoard keepalive": a display
+// link requesting 120Hz keeps the display out of the 60Hz arbitration bucket.
+static bool promotion120_keepalive(void)
+{
+    if (init_remote_call_original_thread_only_with_first_exception_timeout(
+            "SpringBoard", false, 10000) != 0) {
+        printf("[PROMO120] SpringBoard attach failed\n");
+        return false;
+    }
+    bool ok = false;
+    do {
+        uint64_t appCls = r_class("UIApplication");
+        uint64_t linkCls = r_class("CADisplayLink");
+        uint64_t selfSel = r_sel("self");
+        uint64_t app = r_msg2(appCls, "sharedApplication", 0, 0, 0, 0);
+        if (!app || !linkCls || !selfSel) {
+            printf("[PROMO120] missing app/link/selector app=%#llx linkCls=%#llx sel=%#llx\n",
+                   app, linkCls, selfSel);
+            break;
+        }
+        uint64_t link = r_msg2(linkCls, "displayLinkWithTarget:selector:",
+                               app, selfSel, 0, 0);
+        if (!link) {
+            printf("[PROMO120] displayLinkWithTarget returned nil\n");
+            break;
+        }
+        // Retain the link and tie it to UIApplication so neither the link nor
+        // its target can be released between remote calls.
+        r_msg2(link, "retain", 0, 0, 0, 0);
+        r_msg2_main(link, "setPreferredFramesPerSecond:", 120, 0, 0, 0);
+        uint64_t runLoopCls = r_class("NSRunLoop");
+        uint64_t runLoop = r_msg2(runLoopCls, "mainRunLoop", 0, 0, 0, 0);
+        uint64_t commonMode = r_nsstr_retained("kCFRunLoopCommonModes");
+        if (!runLoop || !commonMode) {
+            printf("[PROMO120] runloop/mode missing runLoop=%#llx mode=%#llx\n",
+                   runLoop, commonMode);
+            break;
+        }
+        r_msg2_main(link, "addToRunLoop:forMode:", runLoop, commonMode, 0, 0);
+        uint64_t key = r_alloc_str("com.cyanide.promotion120.keepalive");
+        if (key) {
+            r_dlsym_call(R_TIMEOUT, "objc_setAssociatedObject",
+                         app, key, link, 1, 0, 0, 0, 0);
+        }
+        printf("[PROMO120] 120Hz keepalive installed in SpringBoard link=%#llx\n",
+               link);
+        ok = true;
+    } while (0);
+    destroy_remote_call();
+    return ok;
+}
+
 bool powercuff_apply(const char *level)
 {
     if (!valid_level(level)) {
@@ -117,6 +170,11 @@ bool powercuff_apply(const char *level)
         log_user("[POWERCUFF] %s: %s (system thermal state %s).\n", level, outcome, PC_NAME(thermalAfter));
         #undef PC_NAME
         if (!running) ok = false;
+    }
+    if (ok && strcmp(level, "off") != 0) {
+        if (!promotion120_keepalive()) {
+            printf("[PROMO120] keepalive did not install\n");
+        }
     }
     return ok;
 }
