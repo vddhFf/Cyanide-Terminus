@@ -30,8 +30,13 @@ bool powercuff_apply(const char *level)
 
     // Match the v1.3.6 arm count for this daemon without changing the
     // launchd-oriented default or the shared RemoteCall safety checks.
-    remote_call_set_next_init_target_threads("thermalmonitord", 1);
-    if (init_remote_call("thermalmonitord", false) != 0) {
+    // iOS 27 refuses thread_resume on a freshly created pthread (KERN_DENIED,
+    // 53). The normal path then falls back to the original thread and its
+    // orphan-thread cleanup kills thermalmonitord on teardown. Use the
+    // original-thread-only init (same fix as the CarPlay and Preferences
+    // tweaks) so no synthetic thread is created at all.
+    if (init_remote_call_original_thread_only_with_first_exception_timeout(
+            "thermalmonitord", false, 10000) != 0) {
         printf("[POWERCUFF] init_remote_call(thermalmonitord) failed\n");
         return false;
     }
