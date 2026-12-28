@@ -1,6 +1,14 @@
 #!/bin/bash
 set -euo pipefail
 REPO_DIR="$(cd "$(dirname "$0")" && pwd)"
+# Use the checkout token for build-app.py's gh fallback if nightly.link 5xxs.
+if [ -z "${GH_TOKEN:-}" ]; then
+  EXTRA=$(git -C "$REPO_DIR" config --get http.https://github.com/.extraheader 2>/dev/null || true)
+  if [ -n "$EXTRA" ]; then
+    TOK=$(printf '%s' "$EXTRA" | awk '{print $NF}' | base64 -d 2>/dev/null | cut -d: -f2 || true)
+    if [ -n "$TOK" ]; then export GH_TOKEN="$TOK"; fi
+  fi
+fi
 WORK=/tmp/ashell-krw-build
 ASHELL_SHA=f3ccaa5023adf8e9c8a24350a565deed5acb9988
 SWIFTTERM_SHA=f151e9fccb102e2bd0250ec29e4652edcd141f5b
