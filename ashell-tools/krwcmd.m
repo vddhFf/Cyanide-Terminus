@@ -19,13 +19,16 @@
 #include "krw.h"
 #include "target_profile.h"
 
-extern FILE *ios_stdout(void);
+extern FILE *ios_stdout(void) __attribute__((weak_import));
 
 /* ---- output ------------------------------------------------------------ */
 
 static FILE *KOut(void) {
-    FILE *f = ios_stdout();
-    return f ? f : stdout;
+    if (ios_stdout) {
+        FILE *f = ios_stdout();
+        if (f) return f;
+    }
+    return stdout;
 }
 
 static void KPrintf(const char *fmt, ...) {
