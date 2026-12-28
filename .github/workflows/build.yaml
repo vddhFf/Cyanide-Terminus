@@ -4,19 +4,40 @@ on:
   workflow_dispatch:
 
 jobs:
-  probe:
+  build:
+    name: Build iOS App (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        label: [macos-26, macos-26-intel, macos-latest, macos-15, macos-15-intel, macos-14]
-    runs-on: ${{ matrix.label }}
-    timeout-minutes: 5
+        runner:
+          - macos-26
+          - macos-26-intel
+          - macos-latest
+          - macos-15
+          - macos-15-intel
+
     steps:
-      - name: Show toolchain
-        run: |
-          echo "PROBE_LABEL=${{ matrix.label }}"
-          sw_vers
-          uname -m
-          xcodebuild -version || true
-          xcrun --sdk iphoneos --show-sdk-version || true
-          ls /Applications | grep -i '^Xcode' || true
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Set up Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Make build script executable
+        run: chmod +x ./build.sh ./scripts/build.sh ./scripts/gen-changelog.sh
+
+      - name: Compile Cyanide (Unsigned)
+        run: ./build.sh
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cyanide-ashell-${{ matrix.runner }}
+          path: build/Cyanide.ipa
+          retention-days: 7
