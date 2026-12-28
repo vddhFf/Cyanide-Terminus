@@ -1,0 +1,22 @@
+name: Runner probe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        label: [macos-26, macos-26-intel, macos-latest, macos-15, macos-15-intel, macos-14]
+    runs-on: ${{ matrix.label }}
+    timeout-minutes: 5
+    steps:
+      - name: Show toolchain
+        run: |
+          echo "PROBE_LABEL=${{ matrix.label }}"
+          sw_vers
+          uname -m
+          xcodebuild -version || true
+          xcrun --sdk iphoneos --show-sdk-version || true
+          ls /Applications | grep -i '^Xcode' || true
