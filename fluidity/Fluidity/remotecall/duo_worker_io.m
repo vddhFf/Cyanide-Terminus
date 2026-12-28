@@ -677,35 +677,12 @@ void RCDuoWorkerIOClose(RCDuoWorkerIO *io) {
     }
 }
 
-static BOOL RCIOLayoutIsA16_39Bit(void) {
-    return KRWDuoRemoteCallIsA16_39Bit() != 0;
-}
-
 static BOOL RCIOIsKernelPointer(uint64_t value) {
-    if (RCIOLayoutIsA16_39Bit()) {
-        return value != 0 &&
-            (value & UINT64_C(0xFFFFFF8000000000)) ==
-                UINT64_C(0xFFFFFF8000000000);
-    }
-    uint64_t normalized = value | kDuoWorkerTagMask;
-    return value != 0 &&
-        (normalized & UINT64_C(0xfffffc0000000000)) ==
-            UINT64_C(0xfffffc0000000000) &&
-        (value & kDuoWorkerVASign) != 0;
+    return RCDuoWorkerIsKernelPointer(value);
 }
 
 static uint64_t RCIOPointerForAccess(uint64_t raw) {
-    if (RCIOLayoutIsA16_39Bit()) {
-        uint64_t value = raw & UINT64_C(0x0000007FFFFFFFFF);
-        if (value & UINT64_C(0x0000004000000000)) {
-            value |= ~UINT64_C(0x0000007FFFFFFFFF);
-        }
-        return value;
-    }
-    if (RCIOIsKernelPointer(raw)) return raw;
-    uint64_t value = raw & kDuoWorkerVAMask;
-    if (value & kDuoWorkerVASign) value |= ~kDuoWorkerVAMask;
-    return (value & ~kDuoWorkerTagMask) | (raw & kDuoWorkerTagMask);
+    return RCDuoWorkerCanonicalizePointer(raw);
 }
 
 static BOOL RCIOWorkerRead64(uint64_t address, uint64_t *value,
@@ -797,29 +774,17 @@ static BOOL RCIOWorkerTROScript(
     RCDuoTROPlan plan = {0};
     if (!RCIOTransfer(client, &plan, sizeof(plan), NO)) return NO;
     const KRWDuoRemoteCallOffsets *o = &kKRWDuoRemoteCallOffsetsCurrent;
-    BOOL a16Layout = o->a16_39bit != 0;
     BOOL hasPostWake = plan.postWake.triggerAddress != 0;
     BOOL postWakeValid = YES;
     if (hasPostWake) {
         postWakeValid = (plan.postWake.triggerAddress & 7) == 0 &&
             RCIOIsKernelPointer(plan.postWake.triggerAddress) &&
+            plan.postWake.reserved[0] == 0 &&
+            plan.postWake.reserved[1] == 0 &&
             (plan.behavior ==
                  (EXCEPTION_DEFAULT | MACH_EXCEPTION_CODES) ||
              plan.behavior ==
                  (EXCEPTION_STATE | MACH_EXCEPTION_CODES));
-        if (a16Layout) {
-            BOOL noKick = plan.postWake.kickCpuData == 0 &&
-                plan.postWake.kickTargetThread == 0;
-            BOOL validKick =
-                (plan.postWake.kickCpuData & 7) == 0 &&
-                RCIOIsKernelPointer(plan.postWake.kickCpuData) &&
-                RCIOIsKernelPointer(plan.postWake.kickTargetThread);
-            postWakeValid = postWakeValid && (noKick || validKick);
-        } else {
-            postWakeValid = postWakeValid &&
-                plan.postWake.kickCpuData == 0 &&
-                plan.postWake.kickTargetThread == 0;
-        }
         for (unsigned i = 0; i < 2 && postWakeValid; ++i) {
             postWakeValid = plan.postWake.restoreAddress[i] != 0 &&
                 (plan.postWake.restoreAddress[i] & 7) == 0 &&
@@ -827,8 +792,8 @@ static BOOL RCIOWorkerTROScript(
         }
     } else {
         postWakeValid = plan.postWake.triggerValue == 0 &&
-            plan.postWake.kickCpuData == 0 &&
-            plan.postWake.kickTargetThread == 0;
+            plan.postWake.reserved[0] == 0 &&
+            plan.postWake.reserved[1] == 0;
         for (unsigned i = 0; i < 2 && postWakeValid; ++i) {
             postWakeValid = plan.postWake.restoreAddress[i] == 0 &&
                 plan.postWake.restoreValue[i] == 0;
@@ -918,98 +883,24 @@ static BOOL RCIOWorkerTROScript(
             attempt, raw);
         usleep(50000);
     }
-    if (!a16Layout && !RCIOIsKernelPointer(result.kernelSP))
-        goto release_mutex;
+    if (!RCIOIsKernelPointer(result.kernelSP)) goto release_mutex;
+    result.troSlot = result.kernelSP + kDuoWorkerTROStackSlot;
+    maskSlot = result.kernelSP + kDuoWorkerTROMaskSlot;
     result.phase = 3;
-    if (a16Layout) {
-        // A16/H15G: locate thread_set_exception_ports_internal's parked frame
-        // by its return LR and verify the saved x27 spill at fp-0x48 equals
-        // the dummy thread_ro. No fixed mask-slot offset exists on this layout.
-        uint64_t wantLr = o->lr_after_mtx_lock + krw_info().kernelSlide;
-        BOOL found = NO;
-        for (unsigned attempt = 0; attempt < 20 && !found; ++attempt) {
-            uint64_t rawKstack = 0, savedFpRaw = 0, savedSpRaw = 0;
-            if (!RCIOWorkerRead64(plan.helperThread +
-                    o->thread_machine_kstackptr, &rawKstack, "kstack-a16")) {
-                usleep(50000);
-                continue;
-            }
-            uint64_t kstackTry = RCIOPointerForAccess(rawKstack);
-            if (!RCIOIsKernelPointer(kstackTry) ||
-                !RCIOWorkerRead64(kstackTry + 0x50, &savedFpRaw,
-                                  "saved-fp-a16") ||
-                !RCIOWorkerRead64(kstackTry + 0x60, &savedSpRaw,
-                                  "saved-sp-a16")) {
-                usleep(50000);
-                continue;
-            }
-            uint64_t fp = RCIOPointerForAccess(savedFpRaw);
-            uint64_t sp = RCIOPointerForAccess(savedSpRaw);
-            if (!RCIOIsKernelPointer(sp)) {
-                usleep(50000);
-                continue;
-            }
-            kstack = kstackTry;
-            result.kernelSP = sp;
-            for (int depth = 0; depth < 20; ++depth) {
-                if (!RCIOIsKernelPointer(fp) || fp <= sp || fp >= kstack) {
-                    break;
-                }
-                uint64_t lrRaw = 0, prevRaw = 0, slotVal = 0;
-                if (!RCIOWorkerRead64(fp + 8, &lrRaw, "frame-lr-a16") ||
-                    !RCIOWorkerRead64(fp, &prevRaw, "frame-fp-a16")) {
-                    break;
-                }
-                uint64_t lr = RCIOPointerForAccess(lrRaw);
-                uint64_t prev = RCIOPointerForAccess(prevRaw);
-                if (lr == wantLr) {
-                    uint64_t candidate = fp - 0x48;
-                    if (RCIOWorkerRead64(candidate, &slotVal,
-                                         "saved-tro-a16") &&
-                        RCIOPointerForAccess(slotVal) == plan.dummyTro) {
-                        result.troSlot = candidate;
-                        result.savedTro = RCIOPointerForAccess(slotVal);
-                        result.savedMask = plan.masks;
-                        found = YES;
-                    }
-                    break;
-                }
-                fp = prev;
-            }
-            if (!found) {
-                fprintf(stderr,
-                    "RC DUO WORKER_IO script_a16_wait attempt=%u kstack=0x%016llx fp=0x%016llx sp=0x%016llx want_lr=0x%016llx\n",
-                    attempt, kstack, fp, sp, wantLr);
-                usleep(50000);
-            }
-        }
-        if (!found) {
-            fprintf(stderr,
-                "RC DUO WORKER_IO script_signature=FAIL a16 frame_slot_not_found expected_tro=0x%016llx\n",
-                plan.dummyTro);
-            goto release_mutex;
-        }
+    if (!RCIOWorkerRead64(result.troSlot, &result.savedTro,
+                          "saved-tro") ||
+        !RCIOWorkerRead64(maskSlot, &result.savedMask,
+                          "saved-mask") ||
+        result.savedTro != plan.dummyTro ||
+        result.savedMask != plan.masks) {
         fprintf(stderr,
-            "RC DUO WORKER_IO script_signature=PASS a16 sp=0x%016llx slot=0x%016llx tro=0x%016llx\n",
-            result.kernelSP, result.troSlot, result.savedTro);
-    } else {
-        result.troSlot = result.kernelSP + kDuoWorkerTROStackSlot;
-        maskSlot = result.kernelSP + kDuoWorkerTROMaskSlot;
-        if (!RCIOWorkerRead64(result.troSlot, &result.savedTro,
-                              "saved-tro") ||
-            !RCIOWorkerRead64(maskSlot, &result.savedMask,
-                              "saved-mask") ||
-            result.savedTro != plan.dummyTro ||
-            result.savedMask != plan.masks) {
-            fprintf(stderr,
-                "RC DUO WORKER_IO script_signature=FAIL tro=0x%016llx mask=0x%016llx expected_tro=0x%016llx expected_mask=0x%016llx\n",
-                result.savedTro, result.savedMask, plan.dummyTro, plan.masks);
-            goto release_mutex;
-        }
-        fprintf(stderr,
-            "RC DUO WORKER_IO script_signature=PASS sp=0x%016llx slot=0x%016llx\n",
-            result.kernelSP, result.troSlot);
+            "RC DUO WORKER_IO script_signature=FAIL tro=0x%016llx mask=0x%016llx expected_tro=0x%016llx expected_mask=0x%016llx\n",
+            result.savedTro, result.savedMask, plan.dummyTro, plan.masks);
+        goto release_mutex;
     }
+    fprintf(stderr,
+        "RC DUO WORKER_IO script_signature=PASS sp=0x%016llx slot=0x%016llx\n",
+        result.kernelSP, result.troSlot);
     status = krw_kread_bulk_session_end();
     readSessionOpen = NO;
     if (status != KRWStatusOK) {
@@ -1195,41 +1086,6 @@ complete:;
         finalStatus);
     if (finalStatus == KRWStatusOK) {
         result.flags |= RCDuoTROResultTriggered;
-        if (a16Layout && plan.postWake.kickCpuData &&
-            plan.postWake.kickTargetThread) {
-            BOOL kicked = NO;
-            for (unsigned attempt = 0; attempt < 20 && !kicked; ++attempt) {
-                uint64_t active = 0;
-                if (krw_kreadbuf(plan.postWake.kickCpuData +
-                        o->cpu_active_thread, &active, sizeof(active)) ==
-                        KRWStatusOK &&
-                    active == plan.postWake.kickTargetThread) {
-                    uint64_t pendingAddress = plan.postWake.kickCpuData +
-                        (o->cpu_pending_ast & ~7U);
-                    uint64_t pendingWord = 0;
-                    if (krw_kreadbuf(pendingAddress, &pendingWord,
-                                     sizeof(pendingWord)) == KRWStatusOK) {
-                        uint64_t bit = UINT64_C(0x1000) <<
-                            ((o->cpu_pending_ast & 7U) * 8U);
-                        int kickStatus = krw_kmax64(pendingAddress,
-                                                    pendingWord | bit);
-                        kicked = kickStatus == KRWStatusOK;
-                        fprintf(stderr,
-                            "RC DUO WORKER_IO a16_cpu_kick attempt=%u cpu=0x%016llx active=0x%016llx word=0x%016llx new=0x%016llx status=%d\n",
-                            attempt, plan.postWake.kickCpuData, active,
-                            pendingWord, pendingWord | bit, kickStatus);
-                    }
-                    break;
-                }
-                usleep(5000);
-            }
-            if (!kicked) {
-                fprintf(stderr,
-                    "RC DUO WORKER_IO a16_cpu_kick skipped cpu=0x%016llx thread=0x%016llx\n",
-                    plan.postWake.kickCpuData,
-                    plan.postWake.kickTargetThread);
-            }
-        }
         finalStatus = krw_transport_quiesce(180000);
         fprintf(stderr,
             "RC DUO WORKER_IO post_wake_trigger_quiesce status=%d\n",

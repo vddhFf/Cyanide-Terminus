@@ -14,7 +14,7 @@ typedef NS_ENUM(NSInteger, FluidityPhase) {
 };
 
 /// YES only on device/build pairs with an exact Terminus profile and an exact
-/// RemoteCall offset table (arm64e.x1 and A16/H15G 24B119).
+/// arm64e.x1 RemoteCall offset table.
 BOOL FluidityIsSupportedDevice(void);
 
 /// Runs KASLR, the kernel exploit (via the KRW engine), and then applies
@@ -24,3 +24,9 @@ BOOL FluidityIsSupportedDevice(void);
 void FluidityApplyAnimationSpeed(BOOL enabled, double openSpeed,
                                  double closeSpeed, BOOL syncHome,
                                  void (^phase)(FluidityPhase phase));
+
+/// Runs KASLR and then restores or disables SpringBoard's wallpaper zoom
+/// through RemoteCall. Executes on a background queue; the block is called on
+/// that queue and must hop to the main queue itself.
+void FluidityApplyWallpaperZoom(BOOL enabled,
+                                void (^phase)(FluidityPhase phase));

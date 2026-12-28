@@ -484,10 +484,18 @@ static double kstack_park(int n)
  * into the pageout scan, since iOS already keeps little memory free.
  * squeeze_hold() runs every groom tick and keeps the hold at that edge. */
 #define SQ_CHUNK (16u << 20)
-#define SQ_APP_MARGIN (384ull << 20)
+/* The pageout scan only starts once free pages fall under
+ * vm.vm_page_free_target, but holding the whole jetsam budget on a phone with
+ * a lot of RAM overruns that mark by gigabytes: on an 8 GiB iPhone18,3
+ * os_proc_available_memory() reports ~6.5 GiB, and filling to within 400 MB
+ * of it makes the compressor churn and jetsam kill the app before the scan
+ * ever pays off. Hold a bounded share instead and stop short of the limit. */
+#define SQ_APP_MARGIN (640ull << 20)
+#define SQ_HOLD_MAX (2ull << 30)
 static void **sq;
 static volatile int sq_n;
 static int sq_cap;
+static size_t sq_hold_bytes;   /* bytes the groom intends to hold */
 static volatile int sustain_stop;
 static pthread_t sustain_tid;
 static int sustain_live;
@@ -495,20 +503,25 @@ static int sustain_live;
 /* Walking held memory that pageout has compressed pulls it back in, which
  * keeps free pages low without growing the footprint. */
 static pthread_mutex_t sq_lock = PTHREAD_MUTEX_INITIALIZER;
+static size_t sustain_cursor;
+/* Touch a bounded number of chunks per pass instead of the whole hold: on an
+ * 8 GiB phone the hold is 2 GiB, and walking all of it every 50 ms starves the
+ * compressor it is supposed to keep busy. */
 static void *sustain_thread(void *v)
 {
 	(void)v;
 	while (!sustain_stop) {
-		for (int i = 0; i < sq_n && !sustain_stop; i++) {
-			pthread_mutex_lock(&sq_lock);
-			volatile uint64_t *q = i < sq_n ? sq[i] : NULL;
+		pthread_mutex_lock(&sq_lock);
+		int chunks = sq_n;
+		for (int done = 0; done < 4 && chunks > 0; done++) {
+			volatile uint64_t *q = sq[sustain_cursor++ % (size_t)chunks];
 			uint64_t acc = 0;
-			for (size_t j = 0; q && j < SQ_CHUNK / 8 && !sustain_stop; j += KPAGE / 8)
+			for (size_t j = 0; j < SQ_CHUNK / 8; j += KPAGE / 8)
 				acc += q[j];
-			pthread_mutex_unlock(&sq_lock);
 			(void)acc;
 		}
-		usleep(50 * 1000);
+		pthread_mutex_unlock(&sq_lock);
+		usleep(20 * 1000);
 	}
 	return NULL;
 }
@@ -526,13 +539,45 @@ static void sq_fill(uint64_t *p, uint64_t x)
 		memcpy(p + o, p, 1u << 20);
 }
 
+/* How much to hold. Defaults to the bounded share above; a file named
+ * kslide_hold_mb in the app's Documents folder overrides it (256..4096), so the
+ * pressure can be retuned on the device without rebuilding. */
+static size_t squeeze_target(void)
+{
+	size_t budget = SQ_HOLD_MAX;
+	const char *home = getenv("HOME");
+	if (home && *home) {
+		char knob[1024];
+		snprintf(knob, sizeof knob, "%s/Documents/kslide_hold_mb", home);
+		FILE *f = fopen(knob, "r");
+		if (f) {
+			unsigned long mb = 0;
+			if (fscanf(f, "%lu", &mb) == 1 && mb >= 256 && mb <= 4096)
+				budget = (size_t)mb << 20;
+			fclose(f);
+		}
+	}
+	size_t avail = os_proc_available_memory();
+	if (avail) {
+		size_t usable = avail > SQ_APP_MARGIN ? avail - SQ_APP_MARGIN : 0;
+		if (budget > usable)
+			budget = usable;
+	}
+	budget &= ~(size_t)(SQ_CHUNK - 1);
+	if (budget < SQ_CHUNK)
+		budget = SQ_CHUNK;
+	return budget;
+}
+
 /* Returns the MB held. */
 static size_t squeeze(void)
 {
-	size_t avail = os_proc_available_memory();
-	if (!avail)
+	if (!os_proc_available_memory())
 		return 0;
-	sq_cap = (int)(avail / SQ_CHUNK) + 1;
+	sq_hold_bytes = squeeze_target();
+	sq_cap = (int)(sq_hold_bytes / SQ_CHUNK);
+	if (sq_cap < 1)
+		sq_cap = 1;
 	if (!(sq = calloc((size_t)sq_cap, sizeof *sq)))
 		return 0;
 	uint64_t x = 0x243F6A8885A308D3ull ^ (uint64_t)getpid();
@@ -546,6 +591,9 @@ static size_t squeeze(void)
 	}
 	sustain_stop = 0;
 	sustain_live = !pthread_create(&sustain_tid, NULL, sustain_thread, NULL);
+	printf("[*] hold: %zu MB of %zu MB budget (available %zu MB)\n",
+	       (size_t)sq_n * (SQ_CHUNK >> 20), sq_hold_bytes >> 20,
+	       os_proc_available_memory() >> 20);
 	return (size_t)sq_n * (SQ_CHUNK >> 20);
 }
 

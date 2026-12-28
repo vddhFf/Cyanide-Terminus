@@ -19,10 +19,7 @@ typedef struct {
     uint64_t triggerValue;
     uint64_t restoreAddress[2];
     uint64_t restoreValue[2];
-    // A16/H15G CPU AST kick: cpu_data base and matching target thread.
-    // Zero on x1 targets (the x1 path sets triggerAddress/triggerValue only).
-    uint64_t kickCpuData;
-    uint64_t kickTargetThread;
+    uint64_t reserved[2];
 } RCDuoTROPostWakePlan;
 
 typedef struct {
@@ -92,7 +89,7 @@ BOOL RCDuoWorkerIOTROTrigger(RCDuoWorkerIO *io, NSError **error);
 BOOL RCDuoWorkerIOTRORestore(RCDuoWorkerIO *io, NSError **error);
 void RCDuoWorkerIOClose(RCDuoWorkerIO *io);
 
-/// Foreground service for the exact iPhone19,4 / 24A94425 build.
+/// Foreground service for the exact supported arm64e.x1 builds.
 /// Enables a process-local random token for the in-app worker topology. Call
 /// this before starting the server thread. Cross-process callers still use
 /// the explicit --rc-token argument.

@@ -57,6 +57,7 @@ typedef struct {
     size_t zeroTemplateSize;
     const char *zeroTemplateSHA256;
     uint32_t zeroMapCount;
+    uint32_t exactCallerProcedureLowPlane;
 } KRWTargetProfile;
 
 FOUNDATION_EXPORT const KRWTargetProfile *_Nullable

@@ -12,7 +12,6 @@ xcodebuild \
   CODE_SIGN_IDENTITY="" \
   ARCHS=arm64e \
   ONLY_ACTIVE_ARCH=NO \
-  OTHER_CFLAGS='-DFLUIDITY_OLD_SDK_HEADERS' \
   CONFIGURATION_BUILD_DIR="$ROOT/build/out" \
   build
 APP="$ROOT/build/out/Fluidity.app"

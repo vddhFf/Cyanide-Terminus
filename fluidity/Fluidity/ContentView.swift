@@ -18,7 +18,9 @@ struct ContentView: View {
     @AppStorage("animOpenSpeed") private var openSpeed = 0.70
     @AppStorage("animCloseSpeed") private var closeSpeed = 0.70
     @AppStorage("animSyncHome") private var syncHome = true
+    @AppStorage("appWallpaperZoomEnabled") private var wallpaperZoomEnabled = true
     @State private var phase: Phase = .idle
+    @State private var wallpaperPhase: Phase = .idle
     @State private var autoRunsRemaining = 0
     @State private var supported = FluidityIsSupportedDevice()
     @State private var showLog = false
@@ -27,18 +29,26 @@ struct ContentView: View {
         phase != .idle && phase != .done && phase != .failed
     }
 
+    private var isWallpaperRunning: Bool {
+        wallpaperPhase != .idle && wallpaperPhase != .done && wallpaperPhase != .failed
+    }
+
+    private var isBusy: Bool {
+        isRunning || isWallpaperRunning
+    }
+
     private var progressTitle: String {
         switch phase {
         case .kaslr:
-            return "Defeating KASLR…"
+            return "正在绕过 KASLR…"
         case .exploit:
-            return "Running exploit…"
+            return "正在执行漏洞利用…"
         case .find:
-            return "Finding SpringBoard…"
+            return "正在定位 SpringBoard…"
         case .remote, .remote2:
-            return "Applying settings…"
+            return "正在应用动画设置…"
         case .remote3:
-            return "Finishing…"
+            return "正在完成…"
         default:
             return ""
         }
@@ -46,21 +56,58 @@ struct ContentView: View {
 
     private var actionButtonTitle: String {
         if isRunning { return progressTitle }
-        if phase == .failed { return "Try Again" }
-        if phase == .done { return "Apply Again" }
-        return "Apply to SpringBoard"
+        if phase == .failed { return "重试" }
+        if phase == .done { return "再次应用" }
+        return "应用到 SpringBoard"
     }
 
     private var statusText: String {
         switch phase {
         case .idle:
-            return "Ready."
+            return "就绪。"
         case .failed:
-            return "Failed — reboot if retrying does not work."
+            return "失败 — 如果重试无效，请重启后再试。"
         case .done:
-            return "Applied. You can change values and apply again without rebooting."
+            return "已应用。可继续修改数值并再次应用，无需重启。"
         default:
             return progressTitle
+        }
+    }
+
+    private var wallpaperProgressTitle: String {
+        switch wallpaperPhase {
+        case .kaslr:
+            return "正在绕过 KASLR…"
+        case .exploit:
+            return "正在执行漏洞利用…"
+        case .find:
+            return "正在查找动画设置…"
+        case .remote, .remote2:
+            return "正在应用壁纸缩放…"
+        case .remote3:
+            return "正在完成…"
+        default:
+            return ""
+        }
+    }
+
+    private var wallpaperButtonTitle: String {
+        if isWallpaperRunning { return wallpaperProgressTitle }
+        if wallpaperPhase == .failed { return "重试" }
+        if wallpaperPhase == .done { return "再次应用" }
+        return "应用壁纸缩放"
+    }
+
+    private var wallpaperStatusText: String {
+        switch wallpaperPhase {
+        case .idle:
+            return "就绪。"
+        case .failed:
+            return "失败 — 如果重试无效，请重启后再试。"
+        case .done:
+            return "已应用。可修改开关后再次应用，无需重启。"
+        default:
+            return wallpaperProgressTitle
         }
     }
 
@@ -86,7 +133,7 @@ struct ContentView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Fluidity")
                             .font(.title2.weight(.bold))
-                        Text("Live SpringBoard animation speed")
+                        Text("SpringBoard 动画速度与壁纸缩放")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -96,33 +143,27 @@ struct ContentView: View {
 
             if !supported {
                 Section {
-                    Label("Unsupported device or build", systemImage: "exclamationmark.triangle.fill")
+                    Label("设备或系统版本不受支持", systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
-                    Text("Fluidity supports iPhone19,4 / 24A94425, iPhone19,2 / 24A446, iPhone18,1 / 24B156, iPhone15,4 / 24B119, and iPhone14,2 / 24B156.")
+                    Text("Fluidity 支持 iPhone19,4 / 24A94425、iPhone19,2 / 24A446、iPhone18,1 / 24B156 和 iPhone16,2 / 24A446。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 } header: {
-                    Text("Compatibility")
+                    Text("兼容性")
                 }
             }
 
             Section {
-                Toggle("Enable", isOn: $enabled)
-                    .disabled(isRunning)
+                Toggle("启用动画速度调整", isOn: $enabled)
+                    .disabled(isBusy)
 
-                speedSlider(title: "Open Animation Speed", value: $openSpeed)
+                speedSlider(title: "打开动画速度", value: $openSpeed)
 
-                speedSlider(title: "Close Animation Speed", value: $closeSpeed)
+                speedSlider(title: "关闭动画速度", value: $closeSpeed)
 
-                Toggle("Sync Home Screen & Wallpaper", isOn: $syncHome)
-                    .disabled(isRunning || !enabled)
-            } header: {
-                Text("App Animation Speed")
-            } footer: {
-                Text("1.00 = stock. Lower values make app open/close animations slower and smoother; higher values make them faster. Values are saved automatically.")
-            }
+                Toggle("同步主屏幕与壁纸动画", isOn: $syncHome)
+                    .disabled(isBusy || !enabled)
 
-            Section {
                 Button(action: runAnimationSpeed) {
                     HStack(spacing: 8) {
                         if isRunning {
@@ -137,33 +178,54 @@ struct ContentView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .disabled(isRunning || !supported)
-            } footer: {
-                Text("Applies live to SpringBoard via RemoteCall without respring. You can re-apply while Fluidity remains open; if a later apply fails, reboot and try again.")
-            }
+                .disabled(isBusy || !supported)
 
-            if phase != .idle {
-                Section("Status") {
-                    HStack(spacing: 8) {
-                        if phase == .failed {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.red)
-                        } else if phase == .done {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(.green)
-                        } else {
-                            ProgressView()
-                                .controlSize(.small)
-                        }
-                        Text(statusText)
-                            .foregroundStyle(phase == .failed ? .red : .primary)
-                    }
+                if phase != .idle {
+                    statusView(phase, statusText)
                     Button {
                         showLog = true
                     } label: {
-                        Label("View Log", systemImage: "doc.text.magnifyingglass")
+                        Label("查看日志", systemImage: "doc.text.magnifyingglass")
                     }
                 }
+            } header: {
+                Text("应用动画速度")
+            } footer: {
+                Text("1.00 为原生速度。数值越小，应用打开/关闭动画越慢、更平滑；数值越大越快。设置会自动保存。\n通过 RemoteCall 实时应用到 SpringBoard，无需注销重启；Fluidity 保持打开时可重复应用。")
+            }
+
+            Section {
+                Toggle("打开/关闭应用时启用壁纸缩放", isOn: $wallpaperZoomEnabled)
+                    .disabled(isBusy)
+
+                Button(action: runWallpaperZoom) {
+                    HStack(spacing: 8) {
+                        if isWallpaperRunning {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.white)
+                        }
+                        Text(wallpaperButtonTitle)
+                            .fontWeight(.semibold)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(isBusy || !supported)
+
+                if wallpaperPhase != .idle {
+                    statusView(wallpaperPhase, wallpaperStatusText)
+                    Button {
+                        showLog = true
+                    } label: {
+                        Label("查看日志", systemImage: "doc.text.magnifyingglass")
+                    }
+                }
+            } header: {
+                Text("壁纸缩放")
+            } footer: {
+                Text("恢复打开/关闭应用时的 1.20× 壁纸缩放；关闭时使用当前的 1.00× 默认值。\n通过 RemoteCall 实时应用到 SpringBoard，无需注销重启。")
             }
         }
         .navigationTitle("Fluidity")
@@ -193,7 +255,24 @@ struct ContentView: View {
                     .foregroundStyle(.secondary)
             }
             Slider(value: value, in: 0.25...2.0, step: 0.05)
-                .disabled(isRunning || !enabled)
+                .disabled(isBusy || !enabled)
+        }
+    }
+
+    private func statusView(_ state: Phase, _ text: String) -> some View {
+        HStack(spacing: 8) {
+            if state == .failed {
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundStyle(.red)
+            } else if state == .done {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            } else {
+                ProgressView()
+                    .controlSize(.small)
+            }
+            Text(text)
+                .foregroundStyle(state == .failed ? .red : .primary)
         }
     }
 
@@ -220,6 +299,9 @@ struct ContentView: View {
         if let text = value(after: "--anim-runs="), let parsed = Int(text), parsed > 0 {
             autoRunsRemaining = parsed - 1
         }
+        if let text = value(after: "--wallpaper-enabled=") {
+            wallpaperZoomEnabled = (text as NSString).boolValue
+        }
     }
 
     private func finishPhase(_ newPhase: FluidityPhase) {
@@ -239,13 +321,33 @@ struct ContentView: View {
     }
 
     private func runAnimationSpeed() {
-        guard !isRunning, supported else { return }
+        guard !isBusy, supported else { return }
         phase = .kaslr
         showLog = false
         UIApplication.shared.isIdleTimerDisabled = true
         FluidityApplyAnimationSpeed(enabled, openSpeed, closeSpeed, syncHome) { newPhase in
             DispatchQueue.main.async {
                 finishPhase(newPhase)
+            }
+        }
+    }
+
+    private func finishWallpaperPhase(_ newPhase: FluidityPhase) {
+        guard let mapped = Phase(rawValue: Int(newPhase.rawValue)) else { return }
+        wallpaperPhase = mapped
+        if mapped == .failed || mapped == .done {
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
+    }
+
+    private func runWallpaperZoom() {
+        guard !isBusy, supported else { return }
+        wallpaperPhase = .kaslr
+        showLog = false
+        UIApplication.shared.isIdleTimerDisabled = true
+        FluidityApplyWallpaperZoom(wallpaperZoomEnabled) { newPhase in
+            DispatchQueue.main.async {
+                finishWallpaperPhase(newPhase)
             }
         }
     }
@@ -260,9 +362,9 @@ private struct LogView: View {
             Group {
                 if logText.isEmpty {
                     ContentUnavailableView(
-                        "No Log Yet",
+                        "暂无日志",
                         systemImage: "doc.text",
-                        description: Text("Run an apply to generate logs.")
+                        description: Text("执行一次应用后会生成日志。")
                     )
                 } else {
                     ScrollView {
@@ -274,11 +376,11 @@ private struct LogView: View {
                     }
                 }
             }
-            .navigationTitle("Fluidity Log")
+            .navigationTitle("Fluidity 日志")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") {
+                    Button("完成") {
                         dismiss()
                     }
                 }

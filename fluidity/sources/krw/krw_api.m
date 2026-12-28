@@ -4,6 +4,8 @@
 #include <string.h>
 #include <sys/sysctl.h>
 
+extern void KRWSetKASLRROnly(BOOL enabled);
+
 static KRWContext *gContext;
 static krw_log_block_t gLogger;
 static NSString *gLastError = @"";
@@ -259,6 +261,10 @@ int krw_init(krw_log_block_t logger) {
     }
 }
 
+void krw_set_kaslr_only(BOOL enabled) {
+    KRWSetKASLRROnly(enabled);
+}
+
 int krw_deinit(void) {
     NSRecursiveLock *lock = GlobalLock();
     [lock lock];
@@ -367,9 +373,8 @@ int krw_kread_bulk_session_begin(void) {
                 @"bulk session requested before KRW initialization");
         }
         if ([gContext supportsStableSocketCarrier]) {
-            // The 24B156 socket carrier serves every read directly.  The Duo
-            // RemoteCall flow treats an open bulk session as a gate; make it a
-            // no-op so that flow can run after ANE has stopped.
+            // The 24B156 socket carrier serves every read directly; keep the
+            // Duo bulk-session gate a no-op after ANE stops.
             gLastError = @"";
             return KRWStatusOK;
         }
@@ -431,9 +436,8 @@ int krw_kmax64(uint64_t address, uint64_t value) {
             return SetError(KRWStatusNotReady, @"kmax64 before krw_init");
         }
         if ([gContext supportsStableSocketCarrier]) {
-            // No ANE max carrier after the socket handoff.  The socket path
-            // supports exact writes, so emulate the monotonic store by
-            // reading the qword and writing back only if value increases it.
+            // No ANE max carrier after the socket handoff; emulate the
+            // monotonic store with a read plus exact socket write.
             uint64_t current = 0;
             int readStatus = krw_kreadbuf(address, &current,
                                           sizeof(current));
@@ -680,7 +684,13 @@ KRWInfo krw_info(void) {
     [lock lock];
     @try {
         KRWInfo info = {0};
-        if (!gContext.ready) return info;
+        if (!gContext.ready) {
+            if (gContext.slide != 0) {
+                info.kernelSlide = gContext.slide;
+                info.kernelBase = gContext.runtimeKernelBase;
+            }
+            return info;
+        }
         info.kernelSlide = gContext.slide;
         info.kernelBase = gContext.runtimeKernelBase;
         info.capabilities = gContext.capabilities;

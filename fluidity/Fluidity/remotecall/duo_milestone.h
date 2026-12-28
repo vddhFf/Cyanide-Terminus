@@ -8,6 +8,10 @@ NS_ASSUME_NONNULL_BEGIN
 /// True only for exact, statically verified arm64e.x1 layouts.
 FOUNDATION_EXPORT BOOL krw_duo_remotecall_milestone_is_supported(void);
 
+/// Layout-correct pointer helpers for the worker-side TRO script.
+FOUNDATION_EXPORT BOOL RCDuoWorkerIsKernelPointer(uint64_t value);
+FOUNDATION_EXPORT uint64_t RCDuoWorkerCanonicalizePointer(uint64_t raw);
+
 /// Routes this module's mapped I/O through the authenticated foreground
 /// worker. A failed RPC never falls back to controller-local ANE I/O.
 FOUNDATION_EXPORT BOOL krw_duo_attach_worker_io(
@@ -20,6 +24,13 @@ FOUNDATION_EXPORT BOOL krw_duo_worker_io_quarantined(void);
 /// retains boot-scoped exception state.
 FOUNDATION_EXPORT BOOL krw_duo_apply_animation_speed(
     BOOL enabled, double openSpeed, double closeSpeed, BOOL syncHome,
+    void (^ _Nullable progress)(NSInteger stage),
+    krw_log_block_t _Nullable logger,
+    NSError **error);
+
+/// Restores or disables the wallpaper zoom shown while opening and closing apps.
+FOUNDATION_EXPORT BOOL krw_duo_apply_wallpaper_zoom(
+    BOOL enabled,
     void (^ _Nullable progress)(NSInteger stage),
     krw_log_block_t _Nullable logger,
     NSError **error);
