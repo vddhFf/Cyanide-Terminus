@@ -1,43 +1,35 @@
-name: Build Cyanide
+name: Publish a-Shell IPA
 
 on:
   workflow_dispatch:
 
+permissions:
+  contents: write
+  actions: read
+
 jobs:
-  build:
-    name: Build iOS App (${{ matrix.runner }})
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        runner:
-          - macos-26
-          - macos-26-intel
-          - macos-latest
-          - macos-15
-          - macos-15-intel
-
+  publish:
+    runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          fetch-tags: true
-
-      - name: Set up Xcode
-        uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: latest-stable
-
-      - name: Make build script executable
-        run: chmod +x ./build.sh ./scripts/build.sh ./scripts/gen-changelog.sh
-
-      - name: Compile Cyanide (Unsigned)
-        run: ./build.sh
-
-      - name: Upload IPA Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: Cyanide-ashell-${{ matrix.runner }}
-          path: build/Cyanide.ipa
-          retention-days: 7
+      - name: Download built artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          gh run download 52526698395 --repo "$GITHUB_REPOSITORY" --name Cyanide-ashell-macos-26 --dir dist
+          ls -l dist
+      - name: Publish release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cp dist/Cyanide.ipa "a-Shell-mini-KRW.ipa"
+          ls -lh "a-Shell-mini-KRW.ipa"
+          sha256sum "a-Shell-mini-KRW.ipa" | tee sha256.txt
+          TAG="a-shell-krw-24b156"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "a-Shell-mini-KRW.ipa" sha256.txt --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" "a-Shell-mini-KRW.ipa" sha256.txt --repo "$GITHUB_REPOSITORY"               --title "a-Shell mini KRW (iPhone14,2 / 24B156)"               --notes "a-Shell mini with in-process KRW commands: krw, kbase, kslide, kread, kfind, kdump. Unsigned IPA."
+          fi
