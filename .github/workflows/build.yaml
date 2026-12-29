@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
   actions: read
 
 jobs:
-  publish:
+  inspect:
     runs-on: ubuntu-latest
     steps:
       - name: Download built artifact
@@ -19,17 +19,32 @@ jobs:
           mkdir -p dist
           gh run download 52526698395 --repo "$GITHUB_REPOSITORY" --name Cyanide-ashell-macos-26 --dir dist
           ls -l dist
-      - name: Publish release asset
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Inspect IPA
         run: |
           set -euo pipefail
-          cp dist/Cyanide.ipa "a-Shell-mini-KRW.ipa"
-          ls -lh "a-Shell-mini-KRW.ipa"
-          sha256sum "a-Shell-mini-KRW.ipa" | tee sha256.txt
-          TAG="a-shell-krw-24b156"
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" "a-Shell-mini-KRW.ipa" sha256.txt --clobber --repo "$GITHUB_REPOSITORY"
-          else
-            gh release create "$TAG" "a-Shell-mini-KRW.ipa" sha256.txt --repo "$GITHUB_REPOSITORY"               --title "a-Shell mini KRW (iPhone14,2 / 24B156)"               --notes "a-Shell mini with in-process KRW commands: krw, kbase, kslide, kread, kfind, kdump. Unsigned IPA."
-          fi
+          python3 - <<'PYINSPECT'
+          import zipfile, plistlib, hashlib, os
+          p = "dist/Cyanide.ipa"
+          print("IPA_SIZE", os.path.getsize(p))
+          print("IPA_SHA256", hashlib.sha256(open(p,'rb').read()).hexdigest())
+          z = zipfile.ZipFile(p)
+          names = z.namelist()
+          base = "Payload/a-Shell-mini.app/"
+          for req in ["commandDictionary.plist","kernelcache","read_template.hwx","write_max_template.hwx","write_exact6_template.hwx","zero_template.hwx","a-Shell-mini","Info.plist"]:
+              n = base + req
+              print("EXISTS", req, n in names, z.getinfo(n).file_size if n in names else None)
+          if base + "kernelcache" in names:
+              b = z.read(base + "kernelcache")
+              print("KC_SHA256", hashlib.sha256(b).hexdigest(), "len", len(b))
+          d = plistlib.loads(z.read(base + "commandDictionary.plist"))
+          for k in ["krw","kread","kfind","kdump","kslide","kbase"]:
+              print("CMD", k, d.get(k))
+          info = plistlib.loads(z.read(base + "Info.plist"))
+          print("BUNDLE", info.get("CFBundleIdentifier"), info.get("CFBundleDisplayName"), info.get("CFBundleExecutable"), info.get("CFBundleShortVersionString"))
+          b = z.read(base + "a-Shell-mini")
+          print("BIN", len(b), b[:4].hex(), int.from_bytes(b[4:8],"little"), int.from_bytes(b[8:12],"little"))
+          for sym in [b"krw_main", b"kread_main", b"kfind_main", b"kdump_main", b"kslide_main", b"kbase_main"]:
+              print("SYM", sym.decode(), sym in b)
+          print("HOSTSTR", b"deactivate openurl krw kread" in b)
+          print("INSPECT_DONE")
+          PYINSPECT
