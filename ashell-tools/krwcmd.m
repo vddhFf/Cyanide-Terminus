@@ -3,6 +3,7 @@
 // The KRW session is initialized only by "krw" and is never torn down between commands.
 
 #import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
 #import <CommonCrypto/CommonDigest.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -162,18 +163,65 @@ static int KCheckRange(uint64_t addr, uint64_t len, uint64_t *endOut,
     return 1;
 }
 
+/* ---- lifecycle cleanup ------------------------------------------------- */
+
+static void KWCleanupKRW(const char *reason) {
+    if (!krw_is_ready()) return;
+    int status = krw_deinit();
+    NSString *err = krw_last_error();
+    NSLog(@"[a-Shell KRW] cleanup on %s: status=%d error=%@",
+          reason, status, err.length ? err : @"(none)");
+}
+
+__attribute__((constructor)) static void KWInstallLifecycleCleanup(void) {
+    @autoreleasepool {
+        NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+        NSOperationQueue *mainQueue = [NSOperationQueue mainQueue];
+        [nc addObserverForName:UIApplicationDidEnterBackgroundNotification
+                        object:nil
+                         queue:mainQueue
+                    usingBlock:^(__unused NSNotification *note) {
+            KWCleanupKRW("background");
+        }];
+        [nc addObserverForName:UIApplicationWillTerminateNotification
+                        object:nil
+                         queue:mainQueue
+                    usingBlock:^(__unused NSNotification *note) {
+            KWCleanupKRW("terminate");
+        }];
+    }
+}
+
 /* ---- krw --------------------------------------------------------------- */
 
 int krw_main(int argc, char **argv) {
     @autoreleasepool {
+        if (argc > 1 && (strcmp(argv[1], "off") == 0 ||
+                         strcmp(argv[1], "disable") == 0)) {
+            if (!krw_is_ready()) {
+                KPrintf("krw: not enabled\n");
+                return 0;
+            }
+            int status = krw_deinit();
+            if (status != KRWStatusOK) {
+                char err[256];
+                KCopyLastError(err, sizeof err);
+                KPrintf("ERROR: krw_deinit failed status=%d error=%s\n",
+                        status, err);
+                return 1;
+            }
+            KPrintf("krw: disabled (KRW session cleaned)\n");
+            return 0;
+        }
         int online = 0;
         if (argc > 1) {
             if (strcmp(argv[1], "online") == 0) online = 1;
             else if (strcmp(argv[1], "local") == 0) online = 0;
             else {
-                KPrintf("usage: krw [local|online]\n"
+                KPrintf("usage: krw [local|online|off]\n"
                         "  local  - prefer Documents/kernelcache, then bundled kernelcache\n"
-                        "  online - skip local kernelcache and download the exact build\n");
+                        "  online - skip local kernelcache and download the exact build\n"
+                        "  off    - clean up the KRW session now\n");
                 return 1;
             }
         }
