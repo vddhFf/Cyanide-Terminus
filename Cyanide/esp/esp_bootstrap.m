@@ -47,12 +47,12 @@ static volatile int g_esp_fg = 0;
             usleep(500000);
             if (!esp_is_running() && g_esp_fg && kexploit_krw_ready()) {
                 activeTicks++;
-                if (activeTicks >= 8) {
+                if (activeTicks >= 10) {
                     activeTicks = 0;
                     printf("[ESP] KRW ready, autostart\n");
                     esp_start();
                 }
-            } else if (!kexploit_krw_ready()) {
+            } else {
                 activeTicks = 0;
             }
         }
