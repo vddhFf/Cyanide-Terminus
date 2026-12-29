@@ -2,6 +2,9 @@ name: Build Cyanide
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - esp
 
 jobs:
   build:
@@ -20,11 +23,32 @@ jobs:
         with:
           xcode-version: latest-stable
 
+      - name: Patch Settings for ESP
+        run: python3 scripts/esp_patch.py
+
       - name: Make build script executable
         run: chmod +x ./build.sh ./scripts/build.sh ./scripts/gen-changelog.sh
 
+      - name: Fetch kernelcache
+        run: |
+          curl -fL -o Cyanide/kernelcache \
+            https://github.com/vddhFf/Cyanide-Terminus/releases/download/ashell-24b156-kc/kernelcache
+          ls -l Cyanide/kernelcache
+
       - name: Compile Cyanide (Unsigned)
         run: ./build.sh
+
+      - name: Inject kernelcache into IPA
+        run: |
+          set -e
+          WORK=$(mktemp -d)
+          cd "$WORK"
+          unzip -q "$GITHUB_WORKSPACE/build/Cyanide.ipa"
+          cp "$GITHUB_WORKSPACE/Cyanide/kernelcache" Payload/Cyanide.app/kernelcache
+          rm -f "$GITHUB_WORKSPACE/build/Cyanide.ipa"
+          zip -qry "$GITHUB_WORKSPACE/build/Cyanide.ipa" Payload
+          cd "$GITHUB_WORKSPACE"
+          unzip -l build/Cyanide.ipa | grep kernelcache
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
