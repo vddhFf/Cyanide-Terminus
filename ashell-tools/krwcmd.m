@@ -15,17 +15,24 @@
 #include <ctype.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
+#include <dlfcn.h>
 
 #include "krw.h"
 #include "target_profile.h"
 
-extern FILE *ios_stdout(void) __attribute__((weak_import));
+typedef FILE *(*KWIosStdoutFn)(void);
 
 /* ---- output ------------------------------------------------------------ */
 
 static FILE *KOut(void) {
-    if (ios_stdout) {
-        FILE *f = ios_stdout();
+    static KWIosStdoutFn fn = NULL;
+    static int tried = 0;
+    if (!tried) {
+        tried = 1;
+        fn = (KWIosStdoutFn)dlsym(RTLD_DEFAULT, "ios_stdout");
+    }
+    if (fn) {
+        FILE *f = fn();
         if (f) return f;
     }
     return stdout;
