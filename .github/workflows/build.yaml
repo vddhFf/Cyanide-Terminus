@@ -1,50 +1,43 @@
-name: Publish a-Shell IPA
+name: Build Cyanide
 
 on:
   workflow_dispatch:
 
-permissions:
-  contents: read
-  actions: read
-
 jobs:
-  inspect:
-    runs-on: ubuntu-latest
+  build:
+    name: Build iOS App (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - macos-26
+          - macos-26-intel
+          - macos-latest
+          - macos-15
+          - macos-15-intel
+
     steps:
-      - name: Download built artifact
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          gh run download 52526698395 --repo "$GITHUB_REPOSITORY" --name Cyanide-ashell-macos-26 --dir dist
-          ls -l dist
-      - name: Inspect IPA
-        run: |
-          set -euo pipefail
-          python3 - <<'PYINSPECT'
-          import zipfile, plistlib, hashlib, os
-          p = "dist/Cyanide.ipa"
-          print("IPA_SIZE", os.path.getsize(p))
-          print("IPA_SHA256", hashlib.sha256(open(p,'rb').read()).hexdigest())
-          z = zipfile.ZipFile(p)
-          names = z.namelist()
-          base = "Payload/a-Shell-mini.app/"
-          for req in ["commandDictionary.plist","kernelcache","read_template.hwx","write_max_template.hwx","write_exact6_template.hwx","zero_template.hwx","a-Shell-mini","Info.plist"]:
-              n = base + req
-              print("EXISTS", req, n in names, z.getinfo(n).file_size if n in names else None)
-          if base + "kernelcache" in names:
-              b = z.read(base + "kernelcache")
-              print("KC_SHA256", hashlib.sha256(b).hexdigest(), "len", len(b))
-          d = plistlib.loads(z.read(base + "commandDictionary.plist"))
-          for k in ["krw","kread","kfind","kdump","kslide","kbase"]:
-              print("CMD", k, d.get(k))
-          info = plistlib.loads(z.read(base + "Info.plist"))
-          print("BUNDLE", info.get("CFBundleIdentifier"), info.get("CFBundleDisplayName"), info.get("CFBundleExecutable"), info.get("CFBundleShortVersionString"))
-          b = z.read(base + "a-Shell-mini")
-          print("BIN", len(b), b[:4].hex(), int.from_bytes(b[4:8],"little"), int.from_bytes(b[8:12],"little"))
-          for sym in [b"krw_main", b"kread_main", b"kfind_main", b"kdump_main", b"kslide_main", b"kbase_main"]:
-              print("SYM", sym.decode(), sym in b)
-          print("HOSTSTR", b"deactivate openurl krw kread" in b)
-          print("INSPECT_DONE")
-          PYINSPECT
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Set up Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Make build script executable
+        run: chmod +x ./build.sh ./scripts/build.sh ./scripts/gen-changelog.sh
+
+      - name: Compile Cyanide (Unsigned)
+        run: ./build.sh
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cyanide-ashell-${{ matrix.runner }}
+          path: build/Cyanide.ipa
+          retention-days: 7
