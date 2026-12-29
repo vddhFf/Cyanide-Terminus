@@ -78,7 +78,7 @@ compile_c "$WORK/ashell/terminus/sources/kaslr/leak.c"
 xcrun libtool -static -o "$WORK/libkrwcmd.a" "$WORK/obj/"*.o
 ls -l "$WORK/libkrwcmd.a"
 
-python3 "$REPO_DIR/ashell-tools/patch_buildapp.py" "$WORK/ashell/ci/build-app.py" "$WORK/libkrwcmd.a"
+python3 "$REPO_DIR/ashell-tools/patch_project.py" "$WORK/ashell/a-Shell.xcodeproj/project.pbxproj" "$WORK/libkrwcmd.a"
 mkdir -p "$WORK/fakebin"
 cat > "$WORK/fakebin/git" <<'EOS'
 #!/bin/sh
